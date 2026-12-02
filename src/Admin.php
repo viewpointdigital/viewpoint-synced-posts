@@ -95,20 +95,42 @@ class Admin {
 		);
 
 		add_action( 'admin_init', [ $this, 'manual_sync' ] );
-		add_action( 'init', [ $this, 'schedule_sync' ] );
+
+		/*
+		 * Schedule the recurring sync the way Action Scheduler recommends: check daily from its
+		 * action_scheduler_ensure_recurring_actions hook (AS 3.9.3+), plus on admin page loads so the
+		 * first schedule, or one cleared by saving settings, is created straight away. Checking on
+		 * every front-end request can add a duplicate schedule, because AS marks a recurring action
+		 * complete before scheduling its next instance.
+		 */
+		add_action( 'action_scheduler_ensure_recurring_actions', [ $this, 'schedule_sync' ] );
+		add_action( 'admin_init', [ $this, 'schedule_sync' ] );
 	}
 
 	/**
-	 * Schedule sync.
+	 * Schedule the recurring sync if it isn't scheduled, and collapse any duplicate schedules to one.
 	 *
 	 * @return void
 	 */
 	public function schedule_sync() {
-		if ( false === as_has_scheduled_action( 'viewpoint_' . sanitize_title( $this->name ) ) ) {
+		$hook    = 'viewpoint_' . sanitize_title( $this->name );
+		$pending = as_get_scheduled_actions(
+			[
+				'hook'     => $hook,
+				'status'   => \ActionScheduler_Store::STATUS_PENDING,
+				'per_page' => 2,
+			],
+			'ids'
+		);
+		if ( count( $pending ) > 1 ) {
+			as_unschedule_all_actions( $hook );
+		}
+
+		if ( ! as_has_scheduled_action( $hook ) ) {
 			as_schedule_recurring_action(
-				strtotime( 'today' ),
+				time(),
 				$this->get_schedule_interval(),
-				'viewpoint_' . sanitize_title( $this->name ),
+				$hook,
 				array(),
 				'',
 				true

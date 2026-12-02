@@ -27,6 +27,6 @@
     "require": {
         "viewpoint/viewpoint-utilities": "dev-main",
         "viewpoint/viewpoint-api": "dev-main",
-        "woocommerce/action-scheduler": "^3.7"
+        "woocommerce/action-scheduler": "^3.9.3"
     }
 }

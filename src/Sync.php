@@ -42,7 +42,15 @@ class Sync {
 	 * @return SyncTask
 	 */
 	public function start_sync_task() {
-		return $this->task->sync( $this->set_src_posts(), $this->set_dest_posts() );
+		$src_posts = $this->set_src_posts();
+
+		// A failed source request returns false. Bail without creating, updating or deleting
+		// anything, since acting on a failed response could wipe synced posts.
+		if ( false === $src_posts ) {
+			return $this->task;
+		}
+
+		return $this->task->sync( $src_posts, $this->set_dest_posts() );
 	}
 
 	/**
