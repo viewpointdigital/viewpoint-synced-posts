@@ -44,9 +44,10 @@ class Sync {
 	public function start_sync_task() {
 		$src_posts = $this->set_src_posts();
 
-		// A failed source request returns false. Bail without creating, updating or deleting
-		// anything, since acting on a failed response could wipe synced posts.
-		if ( false === $src_posts ) {
+		// A failed source request returns false, or a value that isn't a list (such as an empty
+		// string or null from a failed non-paginated request). Bail without creating, updating or
+		// deleting anything: SyncTask treats a non-array as no posts, which would wipe synced posts.
+		if ( ! is_array( $src_posts ) ) {
 			return $this->task;
 		}
 
