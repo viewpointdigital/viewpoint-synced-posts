@@ -22,6 +22,13 @@ class Admin {
 	private Settings $settings;
 
 	/**
+	 * Status message from the last sync run in this request.
+	 *
+	 * @var string
+	 */
+	private string $statusMessage = '';
+
+	/**
 	 * Init.
 	 *
 	 * @param string $name Namespace.
@@ -87,6 +94,7 @@ class Admin {
 			function () {
 				$syncTask      = $this->sync->start_sync_task();
 				$statusMessage = $this->status_message( $syncTask->status );
+				$this->statusMessage = $statusMessage;
 				$this->settings->renderNotice( '<p>' . $statusMessage . '</p>' );
 				if ( $this->debug ) {
 					Logger::log( $statusMessage );
@@ -94,7 +102,8 @@ class Admin {
 			}
 		);
 
-		add_action( 'admin_init', [ $this, 'manual_sync' ] );
+		add_action( 'admin_post_' . $this->sync_action(), [ $this, 'manual_sync' ] );
+		add_action( 'admin_init', [ $this, 'show_sync_notice' ] );
 
 		/*
 		 * Schedule the recurring sync the way Action Scheduler recommends: check daily from its
@@ -156,37 +165,69 @@ class Admin {
 	}
 
 	/**
-	 * Trigger manual sync.
+	 * Trigger manual sync from the sync button's form, posted to admin-post.php.
+	 *
+	 * Redirects back to the settings page afterwards, so reloading it doesn't run the sync again.
 	 *
 	 * @return void
 	 */
 	public function manual_sync() {
-		$nonce_title = sanitize_title( $this->name ) . '-nonce';
-		if (
-			isset( $_GET[ $nonce_title ] )
-			&&
-			check_admin_referer( sanitize_title( $this->name ), $nonce_title )
-		) {
-			if ( ! current_user_can( 'manage_options' ) && ( ! wp_doing_ajax() ) ) {
-				wp_die( esc_html__( 'You are not allowed to access this part of the site' ) );
-			}
-			do_action( 'viewpoint_' . sanitize_title( $this->name ) );
+		check_admin_referer( $this->sync_action() );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You are not allowed to access this part of the site' ) );
 		}
+		do_action( 'viewpoint_' . sanitize_title( $this->name ) );
+
+		// Show the status message on the settings page after the redirect.
+		set_transient( $this->sync_notice_key(), $this->statusMessage, MINUTE_IN_SECONDS );
+		wp_safe_redirect( wp_get_referer() ?: admin_url( 'options-general.php?page=' . sanitize_title( $this->name ) ) );
+		exit;
+	}
+
+	/**
+	 * Show the status message saved by a manual sync, once.
+	 *
+	 * @return void
+	 */
+	public function show_sync_notice() {
+		$statusMessage = get_transient( $this->sync_notice_key() );
+		if ( $statusMessage ) {
+			delete_transient( $this->sync_notice_key() );
+			$this->settings->renderNotice( '<p>' . $statusMessage . '</p>' );
+		}
+	}
+
+	/**
+	 * The admin-post.php action and nonce action for the manual sync.
+	 *
+	 * @return string
+	 */
+	private function sync_action() {
+		return 'viewpoint_sync_' . sanitize_title( $this->name );
+	}
+
+	/**
+	 * Transient key for the current user's manual sync status message.
+	 *
+	 * @return string
+	 */
+	private function sync_notice_key() {
+		return $this->sync_action() . '_notice_' . get_current_user_id();
 	}
 
 	/**
 	 * Render the sync button and instructions.
 	 *
+	 * The metabox sits inside the ACF options page form, and forms can't be nested, so the button
+	 * submits a separate form printed in the admin footer (see render_sync_form()).
+	 *
 	 * @return void
 	 */
 	public function render_sync_button() {
-		$page = ! empty( $_GET['page'] ) ? wp_unslash( sanitize_key( $_GET['page'] ) ) : '';
-		$url  = admin_url( 'options-general.php?page=' . $page );
-		$url  = wp_nonce_url( $url, sanitize_title( $this->name ), sanitize_title( $this->name ) . '-nonce' );
-		ob_start();
+		add_action( 'admin_footer', [ $this, 'render_sync_form' ] );
 		?>
 		<p><?php esc_html_e( 'Running the sync may overwrite data in the database. Please ensure you have a database backup available before running the sync.' ); ?></p>
-		<a href="<?php echo esc_url( $url ); ?>" class="button button-primary button-large">
+		<button type="submit" form="<?php echo esc_attr( $this->sync_action() ); ?>" class="button button-primary button-large">
 			<?php
 			printf(
 				/* translators: %s: Button label. */
@@ -194,9 +235,22 @@ class Admin {
 				esc_html( ucwords( $this->label ) )
 			);
 			?>
-		</a>
+		</button>
 		<?php
-		echo wp_kses_post( ob_get_clean() );
+	}
+
+	/**
+	 * Render the manual sync form, outside the ACF options page form.
+	 *
+	 * @return void
+	 */
+	public function render_sync_form() {
+		?>
+		<form id="<?php echo esc_attr( $this->sync_action() ); ?>" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<input type="hidden" name="action" value="<?php echo esc_attr( $this->sync_action() ); ?>">
+			<?php wp_nonce_field( $this->sync_action() ); ?>
+		</form>
+		<?php
 	}
 
 	/**
